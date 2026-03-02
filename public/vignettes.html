@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <title>Matricák listája</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Bootstrap 5 CSS (CDN) -->
+  <link
+    href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+    rel="stylesheet"
+    integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
+    crossorigin="anonymous"
+  >
+  <style>
+    body { background-color: #f8fafc; }
+    .table td, .table th { vertical-align: middle; }
+  </style>
+</head>
+<body>
+  <div class="container py-4">
+    <header class="mb-4">
+      <h1 class="h3 mb-1">Matricák</h1>
+      <p class="text-muted mb-0">Rendszám szerinti szűrés</p>
+    </header>
+
+    <!-- Szűrő kártya -->
+    <div class="card shadow-sm mb-3">
+      <div class="card-body">
+        <form id="filterForm" class="row g-2 align-items-end">
+          <div class="col-12 col-md-4">
+            <label for="plateFilter" class="form-label">Szűrés rendszámra</label>
+            <input id="plateFilter" type="text" class="form-control" placeholder="pl. AAA, BBB234..." />
+          </div>
+          <div class="col-12 col-md-auto">
+            <button id="refreshBtn" type="submit" class="btn btn-primary">
+              Frissítés
+            </button>
+            <button id="clearBtn" type="button" class="btn btn-outline-secondary">
+              Törlés
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Állapotsáv (hibák / információk) -->
+    <div id="status" class="alert d-none" role="alert"></div>
+
+    <!-- Táblázat -->
+    <div class="table-responsive shadow-sm">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th scope="col">#</th>
+            <th scope="col">Rendszám</th>
+            <th scope="col">Típus</th>
+            <th scope="col">Kategória</th>
+            <th scope="col">Megye/Regió</th>
+            <th scope="col">Év</th>
+            <th scope="col">Érvényesség kezdete</th>
+            <th scope="col">Érvényesség vége</th>
+          </tr>
+        </thead>
+        <tbody id="rows">
+          <tr>
+            <td colspan="8" class="text-center py-4">
+              <div class="spinner-border text-primary" role="status" aria-hidden="true"></div>
+              <div class="mt-2 text-muted">Betöltés...</div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Bootstrap 5 JS (CDN) -->
+  <script
+    src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+    integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+    crossorigin="anonymous"
+  ></script>
+
+  <script>
+    const rowsEl   = document.getElementById('rows');
+    const statusEl = document.getElementById('status');
+    const formEl   = document.getElementById('filterForm');
+    const plateEl  = document.getElementById('plateFilter');
+    const refreshBtn = document.getElementById('refreshBtn');
+    const clearBtn   = document.getElementById('clearBtn');
+
+    const showStatus = (type, msg) => {
+      statusEl.className = `alert alert-${type}`;
+      statusEl.textContent = msg;
+      statusEl.classList.remove('d-none');
+    };
+
+    const hideStatus = () => statusEl.classList.add('d-none');
+
+    const fmtDate = (d) => d ? new Date(d).toLocaleDateString('hu-HU') : '';
+
+    const typeBadge = (t) => {
+      const map = { 'D1': 'primary', 'D2': 'secondary', 'U': 'dark' };
+      const cls = map[t] || 'secondary';
+      return `<span class="badge text-bg-${cls}">${t ?? ''}</span>`;
+    };
+
+    const categoryBadge = (c) => {
+      const map = { 'Éves': 'success', 'Havi': 'warning', 'Heti': 'info', 'Megyei': 'purple' };
+      // 'purple' nem natív, fallback 'secondary'
+      const cls = (map[c] && ['success','warning','info'].includes(map[c])) ? map[c] : 'secondary';
+      return `<span class="badge text-bg-${cls}">${c ?? ''}</span>`;
+    };
+
+    const setLoading = (loading) => {
+      refreshBtn.disabled = loading;
+      if (loading) {
+        refreshBtn.innerHTML = `
+          <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+          Betöltés...
+        `;
+      } else {
+        refreshBtn.textContent = 'Frissítés';
+      }
+    };
+
+    async function loadVignettes() {
+      hideStatus();
+      setLoading(true);
+
+      rowsEl.innerHTML = `
+        <tr>
+          <td colspan="8" class="text-center py-4">
+            <div class="spinner-border text-primary" role="status" aria-hidden="true"></div>
+            <div class="mt-2 text-muted">Betöltés...</div>
+          </td>
+        </tr>
+      `;
+
+      const url = new URL(location.origin + '/api/vignettes');
+      const plate = plateEl.value.trim();
+      if (plate) url.searchParams.set('plate', plate);
+
+      try {
+        const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+
+        if (!Array.isArray(data) || data.length === 0) {
+          rowsEl.innerHTML = `
+            <tr>
+              <td colspan="8" class="text-center py-4 text-muted">Nincs találat.</td>
+            </tr>`;
+          return;
+        }
+
+        rowsEl.innerHTML = data.map(v => `
+          <tr>
+            <th scope="row">${v.id}</th>
+            <td>${v?.vehicle ? `${v.vehicle.country_code}-${v.vehicle.plate_number}` : ''}</td>
+            <td>${typeBadge(v.type)}</td>
+            <td>${categoryBadge(v.category)}</td>
+            <td>${v.region ?? ''}</td>
+            <td>${v.year ?? ''}</td>
+            <td>${fmtDate(v.valid_from)}</td>
+            <td>${fmtDate(v.valid_to)}</td>
+          </tr>
+        `).join('');
+      } catch (err) {
+        console.error(err);
+        rowsEl.innerHTML = `
+          <tr>
+            <td colspan="8" class="text-center py-4 text-danger">Hiba történt a betöltés során.</td>
+          </tr>`;
+        showStatus('danger', 'Nem sikerült lekérni az adatokat. Próbáld újra később.');
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    formEl.addEventListener('submit', (e) => {
+      e.preventDefault();
+      loadVignettes();
+    });
+
+    clearBtn.addEventListener('click', () => {
+      plateEl.value = '';
+      loadVignettes();
+    });
+
+    plateEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        loadVignettes();
+      }
+    });
+
+    // első betöltéskor
+    loadVignettes();
+  </script>
+</body>
+</html>
